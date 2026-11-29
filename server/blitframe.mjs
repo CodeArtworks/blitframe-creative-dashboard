@@ -1,10 +1,12 @@
 // A small Blitframe API client: just the calls this example makes, with one error type.
 // API reference: https://codeartworks.com/reference/blitframe
 
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 
 export const DEFAULT_API = "https://blitframe.codeartworks.com/v1";
+const MAX_INLINE_BYTES = 1024 * 1024;
 
 export class BlitframeError extends Error {
   constructor(status, code, message) {
@@ -41,18 +43,36 @@ export class Blitframe {
     const { items } = await this.request("GET", `/projects?q=${encodeURIComponent(projectName)}`);
     const project = items.find((p) => p.name === projectName) ?? await this.request("POST", "/projects", { name: projectName });
 
+    const head = project.headVersionId ? await this.request("GET", `/versions/${project.headVersionId}`) : { files: [] };
+    const headShas = new Map(head.files.map((f) => [f.path, f.sha256]));
+
     const files = [];
     for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;
       const fullPath = join(entry.parentPath, entry.name);
       const path = relative(folder, fullPath).split(sep).join("/");
       const bytes = await readFile(fullPath);
-      files.push(path.endsWith(".json") ? { path, content: bytes.toString("utf8") } : { path, contentBase64: bytes.toString("base64") });
+      if (path.endsWith(".json")) files.push({ path, content: bytes.toString("utf8") });
+      else if (bytes.length <= MAX_INLINE_BYTES) files.push({ path, contentBase64: bytes.toString("base64") });
+      else if (headShas.get(path) !== createHash("sha256").update(bytes).digest("hex")) {
+        files.push({ path, uploadId: await this.upload(basename(path), bytes) });
+      }
     }
 
     const version = await this.request("POST", `/projects/${project.id}/versions`, { files, message: "Template" });
     if (!version.renderable) throw new Error(`The template cannot be rendered:\n- ${version.problems.join("\n- ")}`);
     return { ...version, projectName, files: files.map((f) => f.path) };
+  }
+
+  // Create an upload, PUT the bytes to the address it returns, then complete it so Blitframe checks the file.
+  async upload(fileName, bytes) {
+    const upload = await this.request("POST", "/uploads", { fileName, sizeBytes: bytes.byteLength });
+    const put = await fetch(upload.url, { method: "PUT", body: bytes });
+    if (!put.ok) throw new Error(`Uploading ${fileName} failed: ${put.status}`);
+
+    const done = await this.request("POST", `/uploads/${upload.id}/complete`, {}, { Prefer: "wait=30" });
+    if (done.status !== "ready") throw new BlitframeError(422, "upload_refused", done.error?.message ?? `The file was ${done.status}.`);
+    return upload.id;
   }
 
   // Makes a variation start at the version, or brings an existing one back to it, with some files changed. Sending the same files again
