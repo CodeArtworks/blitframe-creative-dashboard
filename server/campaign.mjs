@@ -1,6 +1,7 @@
 // A campaign's rules: its fields, its looks, the variants it starts with, the checks every variant passes, and how a variant becomes a
 // render. Pure functions over the campaign's campaign.json, so they are tested without calling the API.
 
+import { createHash } from "node:crypto";
 import { parse } from "csv-parse/sync";
 
 export const MAX_ROWS = 100;
@@ -44,8 +45,8 @@ export function checkRows(columns, rows, templateFiles, effects = null) {
     const name = typeof row?.name === "string" ? row.name.trim() : "";
     const at = name ? `"${name}"` : `Variant ${i + 1}`;
     if (!name || name.length > 80 || /[\\/\p{Cc}]/u.test(name)) throw new Error(`${at}: give the variant a name of 1 to 80 characters, without slashes.`);
-    if (names.has(name.toLowerCase())) throw new Error(`${at}: the name is used twice.`);
-    names.add(name.toLowerCase());
+    if (names.has(variationName(name))) throw new Error(`${at}: another variant has the same name.`);
+    names.add(variationName(name));
     for (const column of columns) {
       const value = row[column.id];
       if (column.kind === "text") {
@@ -60,9 +61,21 @@ export function checkRows(columns, rows, templateFiles, effects = null) {
   });
 }
 
-// A replacement only for what differs from the template. Line breaks are sent as the carriage returns text layers use; a file from the
-// version is fitted into the layer's space. The card's motion is not a replacement: it picks which version the render uses.
-export function toRenderItem(columns, row, layerIds, templateTexts) {
+const CARD_PREFIX = "card-";
+
+// Each card is a variation of the project, named after the card: "Supply drop" is card-supply-drop. Variation names are lower case
+// letters, digits and dashes, so cards whose names differ only in case or punctuation share one, and a name with none of those letters,
+// such as one in Hebrew, is named by a short hash of it.
+export function variationName(name) {
+  const slug = name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const id = slug || createHash("sha256").update(name).digest("hex").slice(0, 12);
+  return (CARD_PREFIX + id).slice(0, 100).replace(/-$/, "");
+}
+
+// A card is its variation's name and a replacement only for what differs from the template. Line breaks are sent as the carriage
+// returns text layers use; a file from the version is fitted into the layer's space. The card's motion is not a replacement: it picks
+// the version the card's variation starts from.
+export function toCard(columns, row, layerIds, templateTexts) {
   const replacements = [];
   for (const column of columns) {
     const layer = layerIds.get(column.layer);
@@ -81,7 +94,7 @@ export function toRenderItem(columns, row, layerIds, templateTexts) {
       }
     }
   }
-  return { name: row.name.trim(), format: "hls", quality: "high", replacements };
+  return { name: row.name.trim(), variation: variationName(row.name.trim()), replacements };
 }
 
 // A CSV with a "Variant" column, a column per field label, and one named after the effects' label, such as "Motion", when the campaign

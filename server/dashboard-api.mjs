@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { access, readdir, readFile, writeFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { Blitframe, BlitframeError, DEFAULT_API } from "./blitframe.mjs";
-import { checkRows, choicesFor, rowsFromCsv, startingRows, toRenderItem } from "./campaign.mjs";
+import { checkRows, choicesFor, rowsFromCsv, startingRows, toCard } from "./campaign.mjs";
 import { withMotion } from "./motion.mjs";
 
 const CAMPAIGNS = resolve("campaigns");
@@ -90,23 +90,33 @@ export function dashboardApi(apiKey, apiAddress) {
           };
         },
 
-        // The rows as live HLS renders, each playable while it renders: one batch for each motion, because each motion is a version of
-        // its own. The page shows the requests it sent, and gets the renders back in the order of its rows.
+        // The cards are saved as variations first: a new card is made by a batch of variations, one batch for each motion because each
+        // motion is a version of its own, and a card that exists gets a partial edit. Then one batch renders them all as live HLS, each
+        // row naming its card's variation. The page shows the requests, and gets the renders back in the order of its rows.
         "POST /api/renders": async (body) => {
           const c = await campaignOf(body.campaign);
-          const batches = batchRequests(c, checked(c, body.rows));
-          const renders = [];
-          for (const batch of batches) {
-            const queued = await blitframe.renderBatch(batch.version, batch.request.body.renders, randomUUID());
-            batch.rows.forEach((row, i) => { renders[row] = summary(queued[i]); });
+          const requests = await cardRequests(blitframe, c, checked(c, body.rows));
+          const projectId = c.version.projectId;
+          for (const request of requests) {
+            if (request.kind === "variations") {
+              const batch = await blitframe.createVariations(projectId, request.body, randomUUID());
+              const failed = batch.variations.find((v) => v.status !== "succeeded");
+              if (failed) throw new InvalidInput(`${failed.name}: ${failed.error?.message ?? batch.error?.message ?? `the variation was ${failed.status}.`}`);
+            } else if (request.kind === "edit") {
+              const head = await blitframe.editVariation(projectId, request.body);
+              if (!head.renderable) throw new InvalidInput(`${request.body.variation} cannot be rendered: ${head.problems.join(" ")}`);
+            } else {
+              const queued = await blitframe.renderBatch(projectId, request.body.renders, randomUUID());
+              return { renders: queued.map(summary), requests: requests.map(shown) };
+            }
           }
-          return { renders, requests: batches.map((b) => b.request) };
+          throw new Error("The render request is missing.");
         },
 
         // The same requests, built but not sent, so the page can show what Render would send.
         "POST /api/request": async (body) => {
           const c = await campaignOf(body.campaign);
-          return { requests: batchRequests(c, checked(c, body.rows)).map((b) => b.request) };
+          return { requests: (await cardRequests(blitframe, c, checked(c, body.rows))).map(shown) };
         },
 
         // A CSV the person chose, or one of the campaign's examples by file name.
@@ -209,19 +219,32 @@ function checked(c, rows) {
   return rows;
 }
 
-function batchRequests(c, rows) {
-  const batches = new Map();
-  rows.forEach((row, i) => {
-    const version = c.versions.get(row.effect) ?? c.version;
-    if (!batches.has(version.id)) batches.set(version.id, { version, rows: [], renders: [] });
-    batches.get(version.id).rows.push(i);
-    batches.get(version.id).renders.push(toRenderItem(c.config.columns, row, c.layerIds, c.texts));
-  });
-  return [...batches.values()].map(({ version, rows: indexes, renders }) => ({
-    version,
-    rows: indexes,
-    request: { path: `/v1/projects/${version.projectId}/renders/batch`, body: { versionId: version.id, renders } },
-  }));
+// What Render sends, in order: a batch of variations for each motion that has new cards, a partial edit for each card that is already
+// a variation, and one batch render of every card. A card's variation starts from its motion's version.
+export async function cardRequests(blitframe, c, rows) {
+  const projectId = c.version.projectId;
+  const saved = await blitframe.variationNames(projectId, "card-");
+  const created = new Map();
+  const edits = [];
+  const renders = [];
+  for (const row of rows) {
+    const card = toCard(c.config.columns, row, c.layerIds, c.texts);
+    const from = c.versions.get(row.effect) ?? c.version;
+    const replacements = card.replacements.length ? { replacements: card.replacements } : {};
+    if (saved.has(card.variation)) {
+      edits.push({ kind: "edit", path: `/v1/projects/${projectId}/versions`,
+        body: { variation: card.variation, restoreFromVersionId: from.id, ...replacements, message: card.name } });
+    } else {
+      if (!created.has(from.id)) created.set(from.id, { kind: "variations", path: `/v1/projects/${projectId}/variations/batch`, body: { fromVersionId: from.id, variations: [] } });
+      created.get(from.id).body.variations.push({ name: card.variation, ...replacements, message: card.name });
+    }
+    renders.push({ variation: card.variation, name: card.name, format: "hls", quality: "high" });
+  }
+  return [...created.values(), ...edits, { kind: "render", path: `/v1/projects/${projectId}/renders/batch`, body: { renders } }];
+}
+
+function shown({ path, body }) {
+  return { path, body };
 }
 
 function plan(usage) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { test } from "node:test";
-import { checkRows, rowsFromCsv, startingRows, toRenderItem } from "../server/campaign.mjs";
+import { checkRows, rowsFromCsv, startingRows, toCard, variationName } from "../server/campaign.mjs";
 
 const columns = [
   { id: "intro", label: "Intro text", kind: "text", layer: "Intro text", maxLength: 24 },
@@ -15,28 +15,36 @@ const layers = new Map([["Intro text", "/assets/9/layers/4"], ["Details", "/asse
 const texts = new Map([["Intro text", "presents"], ["Details", "3 rooms\r2 baths"]]);
 const original = { name: "Launch", intro: "presents", details: "3 rooms\n2 baths", headline: "images/headline.png", photo: "images/photo.jpg" };
 
-test("a variant becomes a live HLS render with a replacement only for what differs from the template", () => {
+test("a variant becomes a card: its variation's name and a replacement only for what differs from the template", () => {
   const row = { ...original, name: " Night ", intro: "presenta", details: "4 rooms\n3 baths", photo: "images/library/photo/night.jpg" };
 
-  assert.deepEqual(toRenderItem(columns, row, layers, texts), {
+  assert.deepEqual(toCard(columns, row, layers, texts), {
     name: "Night",
-    format: "hls",
-    quality: "high",
+    variation: "card-night",
     replacements: [
       { layer: "/assets/9/layers/4", text: "presenta" },
       { layer: "/assets/9/layers/5", text: "4 rooms\r3 baths" },
       { layer: "/assets/2/layers/0", path: "images/library/photo/night.jpg", fit: "cover" },
     ],
   });
-  assert.deepEqual(toRenderItem(columns, original, layers, texts).replacements, []);
+  assert.deepEqual(toCard(columns, original, layers, texts).replacements, []);
 });
 
 test("variants are refused before anything is queued: a missing or repeated name, long text, or a file the template does not carry", () => {
   assert.throws(() => checkRows(columns, [{ ...original, name: "" }], files), /Variant 1: give the variant a name/);
-  assert.throws(() => checkRows(columns, [original, { ...original }], files), /"Launch": the name is used twice/);
+  assert.throws(() => checkRows(columns, [original, { ...original }], files), /"Launch": another variant has the same name/);
   assert.throws(() => checkRows(columns, [{ ...original, intro: "x".repeat(25) }], files), /Intro text must be text of at most 24/);
   assert.throws(() => checkRows(columns, [{ ...original, photo: "../secrets.jpg" }], files), /Photo must be one of the template's photo files/);
   assert.doesNotThrow(() => checkRows(columns, [original, { ...original, name: "Night", headline: "images/library/headline/night.png" }], files));
+});
+
+test("a card's variation is named after it in lower case letters, digits and dashes, so names that differ only in punctuation clash", () => {
+  assert.equal(variationName("Supply drop"), "card-supply-drop");
+  assert.equal(variationName("Café Olé! 2 for 1"), "card-cafe-ole-2-for-1");
+  assert.equal(variationName("x".repeat(120)).length, 100);
+  assert.throws(() => checkRows(columns, [{ ...original, name: "Night out" }, { ...original, name: "night-out!" }], files), /"night-out!": another variant has the same name/);
+  assert.match(variationName("מבצע קיץ"), /^card-[0-9a-f]{12}$/);
+  assert.notEqual(variationName("מבצע קיץ"), variationName("מבצע חורף"));
 });
 
 test("a starting row takes its look's file in every image field, unless it sets the field itself", () => {
@@ -84,5 +92,5 @@ test("a motion the campaign does not have is refused, and a CSV names motions by
   const rows = rowsFromCsv(columns, "Variant,Intro text,Details,Headline,Photo,Motion\nA,presents,,,,drop in\nB,presents,,,,\n", files, effects);
 
   assert.deepEqual(rows.map((r) => r.effect), ["drop", "original"]);
-  assert.deepEqual(toRenderItem(columns, rows[0], layers, texts).replacements, []);
+  assert.deepEqual(toCard(columns, rows[0], layers, texts).replacements, []);
 });

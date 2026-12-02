@@ -820,6 +820,9 @@ select:focus {
   color: var(--dark-text);
   text-decoration-color: var(--dark-muted);
 }
+.request a + a {
+  margin-left: 20px;
+}
 .request code {
   color: var(--dark-text);
   background: var(--dark-raised);

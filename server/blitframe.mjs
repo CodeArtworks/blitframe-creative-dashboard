@@ -97,10 +97,39 @@ export class Blitframe {
     return this.request("GET", "/usage");
   }
 
-  // All rows are queued, or none, and charged together. The key makes a retry of this exact call safe.
-  async renderBatch(version, renders, idempotencyKey) {
-    const batch = await this.request("POST", `/projects/${version.projectId}/renders/batch`, { versionId: version.id, renders },
-      { "Idempotency-Key": idempotencyKey });
+  // The names of the project's variations that start with the prefix, every page of them.
+  async variationNames(projectId, prefix) {
+    const names = new Set();
+    let after = null;
+    do {
+      const query = new URLSearchParams({ q: prefix, limit: "100", ...(after ? { after } : {}) });
+      const page = await this.request("GET", `/projects/${projectId}/variations?${query}`);
+      for (const variation of page.items) names.add(variation.name);
+      after = page.next;
+    } while (after);
+    return names;
+  }
+
+  // Many variations from one version in one request, each with its own partial edit. Blitframe makes them in the background, so this
+  // waits until the batch ends.
+  async createVariations(projectId, body, idempotencyKey) {
+    let batch = await this.request("POST", `/projects/${projectId}/variations/batch`, body, { "Idempotency-Key": idempotencyKey });
+    while (!["finished", "cancelled", "failed"].includes(batch.status)) {
+      batch = await this.request("GET", `/projects/${projectId}/variations/batch/${batch.id}`, undefined, { Prefer: "wait=50" });
+    }
+    return batch;
+  }
+
+  // A partial edit of one variation. It starts again from restoreFromVersionId, so the variation ends up as that version plus these
+  // replacements, whatever it held before.
+  editVariation(projectId, body) {
+    return this.request("POST", `/projects/${projectId}/versions`, body);
+  }
+
+  // All rows are queued, or none, and charged together. Each row renders the head of the variation it names. The key makes a retry of
+  // this exact call safe.
+  async renderBatch(projectId, renders, idempotencyKey) {
+    const batch = await this.request("POST", `/projects/${projectId}/renders/batch`, { renders }, { "Idempotency-Key": idempotencyKey });
     return batch.renders;
   }
 

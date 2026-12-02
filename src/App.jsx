@@ -671,13 +671,16 @@ function ApiRequest({ draft, sent }) {
     <section className="request">
       <div className="request-copy">
         <p className="eyebrow"><Code />The API call</p>
-        <h2>One request renders a whole batch</h2>
+        <h2>Every card is a variation, rendered in one batch</h2>
         <p>
-          Every card becomes one render. Its replacements change only what differs from the template: text by layer, and art by a
-          path to another file in the same version. Each motion is a variation of the project with its own keyframes, so the cards go
-          out as one batch per motion, each queued all at once or not at all.
+          Each card is a variation of the project, named after the card, so it stays in your workspace to edit and render again. Its
+          replacements change only what differs from the template: text by layer, and art by a path to another file in the same version.
+          Render saves the cards first. New cards are made by a batch of variations, one batch per motion because each motion starts
+          from its own version, and a card that already exists gets a partial edit. Then one batch renders every card, each row naming
+          its card's variation, queued all at once or not at all.
         </p>
-        <a href={`${DOCS}/editing#many-videos-from-a-data-sheet`} target="_blank" rel="noreferrer">Read about batch renders<ArrowSquareOut /></a>
+        <a href={`${DOCS}/variations#create-many-variations`} target="_blank" rel="noreferrer">Read about batches of variations<ArrowSquareOut /></a>
+        <a href={`${DOCS}/renders#batch-renders`} target="_blank" rel="noreferrer">Read about batch renders<ArrowSquareOut /></a>
       </div>
       <div className="request-box">
         <p className={`request-label ${draft?.error ? "is-error" : ""}`}>{label}</p>
@@ -685,7 +688,7 @@ function ApiRequest({ draft, sent }) {
           <code>
             {draft?.error ?? (shown
               ? shown.map((r, i) => (
-                <Fragment key={r.body.versionId}>
+                <Fragment key={r.path + i}>
                   {i ? "\n\n" : null}<span className="tok-method">POST</span> {r.path}{"\n\n"}{highlight(JSON.stringify(r.body, null, 2))}
                 </Fragment>
               ))

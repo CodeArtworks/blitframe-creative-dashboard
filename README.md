@@ -2,7 +2,7 @@
 
 ![Eight variants of four ads, rendered by Blitframe](docs/campaigns.webp)
 
-Four ad campaigns, each a template with a library of art, and one dashboard to make variants of them on the [Blitframe API](https://codeartworks.com/docs/blitframe). Every card is a variant: pick its look, mix its art, change its copy, give it a motion style, or load a whole campaign from a CSV. Press **Render** and every changed card renders in one go. Each video starts playing in its card while it is still rendering, the page times the whole run, and when it is done you download every video as one ZIP.
+Four ad campaigns, each a template with a library of art, and one dashboard to make variants of them on the [Blitframe API](https://codeartworks.com/docs/blitframe). Every card is a variant, kept in your workspace as a [variation](https://codeartworks.com/docs/blitframe/variations) of the project: pick its look, mix its art, change its copy, give it a motion style, or load a whole campaign from a CSV. Press **Render** and every changed card is saved and rendered in one go. Each video starts playing in its card while it is still rendering, the page times the whole run, and when it is done you download every video as one ZIP.
 
 | Campaign | Template | Variants |
 |---|---|---|
@@ -18,11 +18,12 @@ Every campaign also has five motion styles: **Slam**, **Drop in**, **Spin**, **S
 ## What it shows
 
 - Pushing a template folder (`data.json`, its images, a library of alternatives and [text fitting](https://codeartworks.com/docs/blitframe/text-fitting) rules) to a project, and reusing it on every start.
-- Finding layers by name with [`GET /v1/versions/{id}/layers`](https://codeartworks.com/docs/blitframe/editing#editable-layers).
-- A [batch render](https://codeartworks.com/docs/blitframe/editing#many-videos-from-a-data-sheet), where each card's [replacements](https://codeartworks.com/docs/blitframe/editing#replacements) change text, keep line breaks, and swap images for other files in the same version (`path`, fitted with `contain` or `cover`). No uploads are needed.
+- Finding layers by name with [`GET /v1/versions/{id}/layers`](https://codeartworks.com/docs/blitframe/layers#editable-layers).
+- Every card as a [variation](https://codeartworks.com/docs/blitframe/variations) named after it, such as `card-supply-drop`. New cards are made by a [batch of variations](https://codeartworks.com/docs/blitframe/variations#create-many-variations), and a card that already exists gets a [partial edit](https://codeartworks.com/docs/blitframe/projects#partial-edits). Its [replacements](https://codeartworks.com/docs/blitframe/layers#replacements) change text, keep line breaks, and swap images for other files in the same version (`path`, fitted with `contain` or `cover`). No uploads are needed.
+- One [batch render](https://codeartworks.com/docs/blitframe/renders#batch-renders) of every changed card, each row naming its card's variation.
 - Following every render with one status call, playing each over [live HLS](https://codeartworks.com/docs/blitframe/renders#live-hls) while it renders, stopping a batch, and packing the videos into one [ZIP](https://codeartworks.com/docs/blitframe/renders#download-many-videos-as-one-zip).
-- Rendering only the cards that changed since their last video, and showing the exact batch request before it is sent.
-- Motion styles you switch per card. Each is a [variation](https://codeartworks.com/docs/blitframe/variations) of the project whose `data.json` animates the entrance of chosen layers, so the cards go out as one batch per motion.
+- Rendering only the cards that changed since their last video, and showing the exact requests before they are sent.
+- Motion styles you switch per card. Each is a [variation](https://codeartworks.com/docs/blitframe/variations) of the project whose `data.json` animates the entrance of chosen layers, so a card's variation starts from its motion's version, and new cards are made by one batch of variations per motion.
 - A field that fills a second, taller layer when its art is vertical, so a tall card keeps a good size in the same spot.
 - Loading a campaign from a CSV, with example CSVs for every campaign.
 - Connecting with your own API key from the page, kept by the app's server and never by the page.
@@ -54,22 +55,23 @@ The first time you open a campaign, its template is pushed to your workspace, wh
 
 | File | Does |
 |---|---|
-| [`server/dashboard-api.mjs`](server/dashboard-api.mjs) | The dashboard's server side, run inside Vite. It keeps the API key, pushes a campaign's template on its first request, and answers the page: the campaigns, the batch, statuses, stop, the ZIP and CSV import. It also serves the campaigns' images and example CSVs. |
+| [`server/dashboard-api.mjs`](server/dashboard-api.mjs) | The dashboard's server side, run inside Vite. It keeps the API key, pushes a campaign's template on its first request, and answers the page: the campaigns, saving and rendering the cards, statuses, stop, the ZIP and CSV import. It also serves the campaigns' images and example CSVs. |
 | [`server/motion.mjs`](server/motion.mjs) | Builds a motion's `data.json`: each named layer is hung from a new null layer, between it and its parent, that plays the entrance around the layer's centre. Nothing else moves, so the layer ids replacements use are the same in every motion. |
-| [`server/campaign.mjs`](server/campaign.mjs) | The rules every campaign shares: the files a field may use, a campaign's starting cards, the checks every card passes before anything is queued, how a card becomes a render, and how a CSV becomes cards. A card can only choose files its template carries. |
+| [`server/campaign.mjs`](server/campaign.mjs) | The rules every campaign shares: the files a field may use, a campaign's starting cards, the checks every card passes before anything is queued, how a card becomes a variation, and how a CSV becomes cards. A card can only choose files its template carries. |
 | [`server/blitframe.mjs`](server/blitframe.mjs) | A small client for just these Blitframe calls. |
 | [`src/App.jsx`](src/App.jsx) | The page: the campaign tabs, the cards and their previews, the batch toolbar, the request panel and the player. |
 | [`src/table.js`](src/table.js) | Small helpers for the cards: which ones changed, their status, their look and the CSV export. |
 | [`campaigns/`](campaigns) | One folder per campaign. |
 
-One batch, step by step:
+One Render, step by step:
 
 1. **Template.** The first request for a campaign finds its project, or creates it, and sends the campaign's `template/` folder as an edit. Sending the same files again makes no new version.
 2. **Motions.** For each motion style the server makes a variation, such as `motion-slam`, that starts at the template's version, and edits it with that motion's `data.json`. It uses `restoreFromVersionId`, so the variation always matches the template apart from its motion.
 3. **Layers.** The templates' editable layers have plain names, such as `Pizza` and `Price`. The server looks up the ids replacements need by those names.
-4. **Batches.** **Render** sends every card that changed since its last video to `POST /v1/projects/{id}/renders/batch` with `format: "hls"`, one batch per motion, each pinned to that motion's version. A field that keeps the template's value sends no replacement; changed text sends `{ "layer": …, "text": "2 VEGGIE PIES." }`, and changed art sends `{ "layer": …, "path": "images/library/pizza/veggie-supreme.png", "fit": "contain" }`. Each batch is all or nothing, and the page shows the requests it sends.
-5. **Live playback.** The page asks `POST /v1/renders/statuses` about the whole batch every 1.5 seconds. Once a render's stream starts, its card fades from its preview into the video.
-6. **Results.** A finished card opens a larger player and links its MP4. **Download all** asks for a `POST /v1/renders/download-archive` and opens its link when it is ready.
+4. **Cards.** **Render** first saves every card that changed since its last video as a variation named after the card. A card the project doesn't have yet goes into `POST /v1/projects/{id}/variations/batch`, one batch for each motion, starting from that motion's version. The server waits for each batch to finish. A card that is already a variation gets `POST /v1/projects/{id}/versions` with its `variation`, `restoreFromVersionId` set to its motion's version, and its replacements. Either way, a field that keeps the template's value sends no replacement; changed text sends `{ "layer": …, "text": "2 VEGGIE PIES." }`, and changed art sends `{ "layer": …, "path": "images/library/pizza/veggie-supreme.png", "fit": "contain" }`.
+5. **Batch render.** Then one `POST /v1/projects/{id}/renders/batch` renders every changed card with `format: "hls"`, each row naming its card's `variation`. The batch is all or nothing, and the page shows every request it sends.
+6. **Live playback.** The page asks `POST /v1/renders/statuses` about the whole batch every 1.5 seconds. Once a render's stream starts, its card fades from its preview into the video.
+7. **Results.** A finished card opens a larger player and links its MP4. **Download all** asks for a `POST /v1/renders/download-archive` and opens its link when it is ready.
 
 ## A campaign folder
 
@@ -132,6 +134,7 @@ The tests also check every campaign folder: its starting cards and its example C
 | `insufficient_render_seconds` | The workspace has no render seconds left. See **Console → Settings → Plan & billing**. |
 | `"Card name": …` | That card was refused, and nothing was queued. The message says why. |
 | A motion change does not show | The motions are made when the server pushes the template. Restart the dashboard after changing `effects`. |
+| Old cards in the project | Each card is a variation named after it, so a renamed card is saved as a new one. Delete the old variations with `DELETE /v1/projects/{id}/variations/{name}`. |
 
 [Errors](https://codeartworks.com/docs/blitframe/errors) lists every error code.
 
